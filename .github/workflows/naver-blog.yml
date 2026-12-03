@@ -2,8 +2,8 @@ name: naver-blog
 
 on:
   schedule:
-    # 평일(월~금) 오전 8시 47분 한국 시간 = 일~목 23시 47분 UTC
-    - cron: "47 23 * * 0-4"
+    # 평일(월~금) 오전 7시 20분 한국 시간 = 일~목 22시 20분 UTC (3편, 9시 전 완료)
+    - cron: "20 22 * * 0-4"
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
