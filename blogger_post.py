@@ -395,6 +395,45 @@ if cid and secret and refresh:
     except Exception as e:
         result = "발행 못 함 (" + str(e)[:200] + ")"
 
+# 5-2. 구글에 색인 요청 (발행됐을 때만)
+index_note = ""
+if post_url and result == "발행됨":
+    # (가) 사이트맵 핑: 키 없이 되는 가벼운 알림
+    try:
+        requests.get("https://www.google.com/ping", params={"sitemap": BLOG_URL + "/sitemap.xml"}, timeout=20)
+    except Exception:
+        pass
+    # (나) Indexing API: 서비스 계정 키(GOOGLE_INDEXING_SA)가 등록돼 있을 때만
+    sa_json = os.environ.get("GOOGLE_INDEXING_SA", "")
+    if sa_json:
+        try:
+            import base64, time as _t
+            sa = json.loads(sa_json)
+            now = int(_t.time())
+            def b64(d):
+                return base64.urlsafe_b64encode(json.dumps(d, separators=(",", ":")).encode()).rstrip(b"=").decode()
+            claim = {"iss": sa["client_email"], "scope": "https://www.googleapis.com/auth/indexing", "aud": "https://oauth2.googleapis.com/token", "iat": now, "exp": now + 3600}
+            signing = (b64({"alg": "RS256", "typ": "JWT"}) + "." + b64(claim)).encode()
+            try:
+                from cryptography.hazmat.primitives import hashes, serialization
+                from cryptography.hazmat.primitives.asymmetric import padding
+                key = serialization.load_pem_private_key(sa["private_key"].encode(), password=None)
+                sig = key.sign(signing, padding.PKCS1v15(), hashes.SHA256())
+            except ImportError:
+                raise RuntimeError("cryptography 패키지 없음")
+            jwt = signing.decode() + "." + base64.urlsafe_b64encode(sig).rstrip(b"=").decode()
+            tok = requests.post("https://oauth2.googleapis.com/token", data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt}, timeout=30).json()
+            r = requests.post("https://indexing.googleapis.com/v3/urlNotifications:publish", headers={"Authorization": "Bearer " + tok["access_token"]}, json={"url": post_url, "type": "URL_UPDATED"}, timeout=30)
+            if r.status_code == 200:
+                index_note = "구글 색인 요청 보냄"
+            else:
+                index_note = "색인 요청 실패(" + str(r.status_code) + "): " + r.text[:150]
+        except Exception as e:
+            index_note = "색인 요청 오류: " + str(e)[:150]
+    else:
+        index_note = "색인 요청 안 함(GOOGLE_INDEXING_SA 미등록, 사이트맵 핑만 보냄)"
+    print(index_note, flush=True)
+
 # 6. 필수 페이지 점검과 보고
 bad = []
 for path in ("/p/about.html", "/p/privacy-policy.html", "/p/disclaimer.html", "/p/contact.html"):
@@ -417,6 +456,8 @@ report = [
     "발행 글 " + str(total) + "편, 20편까지 " + str(max(0, 20 - total)) + "편 남음. 필수 페이지: " + ("모두 열림" if not bad else "안 열림 " + ", ".join(bad)) + ". 영어 " + str(words) + "단어, 사진 " + str(photos) + "장.",
     post.get("note_ko", "특이사항 없음") + (" / 자체 검수: " + ", ".join(problems) if problems else ""),
 ]
+if index_note:
+    report.append(index_note)
 print(NL.join(report), flush=True)
 
 HEAD = "<meta charset='UTF-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta name='robots' content='noindex, nofollow'>"
