@@ -9,6 +9,9 @@ from html.parser import HTMLParser
 import requests
 import anthropic
 
+from photos import find_photo, photo_html, add_photos
+from indexing import request_index, ping_sitemap
+
 NL = chr(10)
 KST = timezone(timedelta(hours=9))
 now = datetime.now(KST)
@@ -200,79 +203,6 @@ def plain(value):
     return " ".join("".join(t.parts).split())
 
 
-def find_photo(query, caption):
-    try:
-        r = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
-            params={
-                "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 15,
-                "gsrsearch": query + " filetype:bitmap", "prop": "imageinfo",
-                "iiprop": "url|extmetadata|size|mime", "iiurlwidth": 960,
-            },
-            headers=UA, timeout=30,
-        )
-        pages = (r.json().get("query") or {}).get("pages") or {}
-    except Exception as e:
-        print("사진 검색 오류:", e, flush=True)
-        return None
-    cands = []
-    for page in sorted(pages.values(), key=lambda p: p.get("index", 99)):
-        info = (page.get("imageinfo") or [{}])[0]
-        meta = info.get("extmetadata") or {}
-        lic = plain((meta.get("LicenseShortName") or {}).get("value"))
-        up = lic.upper()
-        allowed = (up.startswith("CC BY") or up.startswith("CC0") or up.startswith("PUBLIC DOMAIN")) and "NC" not in up and "ND" not in up
-        if not allowed or info.get("mime") not in ("image/jpeg", "image/png"):
-            continue
-        if int(info.get("width") or 0) < 1200 or not info.get("thumburl"):
-            continue
-        cands.append({
-            "thumb": info["thumburl"].split("?")[0], "page": info.get("descriptionurl", ""), "mime": info["mime"], "license": lic,
-            "license_url": plain((meta.get("LicenseUrl") or {}).get("value")),
-            "artist": plain((meta.get("Artist") or {}).get("value"))[:60] or "Unknown author",
-        })
-        if len(cands) == 6:
-            break
-    if not cands:
-        return None
-    content = []
-    kept = []
-    for c in cands:
-        try:
-            img = requests.get(c["thumb"], headers=UA, timeout=30)
-            if img.status_code != 200:
-                continue
-            content.append({"type": "image", "source": {"type": "base64", "media_type": c["mime"], "data": base64.b64encode(img.content).decode()}})
-            kept.append(c)
-        except Exception:
-            continue
-    if not kept:
-        return None
-    content.append({"type": "text", "text": "These are candidate photos, numbered 1 to " + str(len(kept)) + " in order, for a travel blog post about Korea. Wanted: " + query + ". Caption: " + caption + ". Pick the one that clearly shows this and looks good. Reject photos where a person's face is the main subject, photos dominated by ads or logos, scanned documents, maps, and photos that do not match. Answer with only the number, or 0 if none fits."})
-    try:
-        msg = client.messages.create(model="claude-sonnet-5-5", max_tokens=2000, messages=[{"role": "user", "content": content}])
-        answer = "".join(b.text for b in msg.content if b.type == "text")
-        digits = [ch for ch in answer if ch.isdigit()]
-        pick = int(digits[-1]) if digits else 0
-    except Exception as e:
-        print("사진 고르기 오류:", e, flush=True)
-        return None
-    if pick < 1 or pick > len(kept):
-        return None
-    return kept[pick - 1]
-
-
-def photo_html(c, caption):
-    lic = html.escape(c["license"])
-    if c["license_url"].startswith("http"):
-        lic = "<a href='" + html.escape(c["license_url"], quote=True) + "'>" + lic + "</a>"
-    return (
-        "<div class='separator' style='clear:both;text-align:center;'><a href='" + html.escape(c["page"], quote=True) + "' style='margin-left:0;margin-right:0;'>"
-        + "<img src='" + html.escape(c["thumb"], quote=True) + "' alt='" + html.escape(caption, quote=True) + "' width='960' style='max-width:100%;height:auto;' /></a></div>"
-        + "<p style='text-align:center;font-size:0.85em;color:#666;'>" + html.escape(caption) + " Photo: " + html.escape(c["artist"]) + ", " + lic + ", via Wikimedia Commons.</p>"
-    )
-
-
 # 1. 이미 발행된 글과 주제군 기록
 published = []
 total = 0
@@ -355,6 +285,13 @@ for n, (query, caption) in enumerate(slots[:3], start=1):
 for n in range(1, len(slots) + 1):
     body = body.replace("PHOTOSLOT" + str(n) + "X", "")
 body = body.strip()
+if photos < 2:
+    # 글에 사진 자리가 없거나 못 찾았으면 제목·소제목으로 직접 찾아 넣는다 (사진 없는 글은 발행하지 않는 것이 원칙)
+    print("사진 자리 부족, 직접 찾기", flush=True)
+    body, extra = add_photos(post["title"], body, 3 - photos)
+    photos += extra
+if photos == 0:
+    problems.append("사진을 한 장도 넣지 못함")
 
 # 4. 발행 전 자체 검수
 if words < 800:
@@ -398,40 +335,8 @@ if cid and secret and refresh:
 # 5-2. 구글에 색인 요청 (발행됐을 때만)
 index_note = ""
 if post_url and result == "발행됨":
-    # (가) 사이트맵 핑: 키 없이 되는 가벼운 알림
-    try:
-        requests.get("https://www.google.com/ping", params={"sitemap": BLOG_URL + "/sitemap.xml"}, timeout=20)
-    except Exception:
-        pass
-    # (나) Indexing API: 서비스 계정 키(GOOGLE_INDEXING_SA)가 등록돼 있을 때만
-    sa_json = os.environ.get("GOOGLE_INDEXING_SA", "")
-    if sa_json:
-        try:
-            import base64, time as _t
-            sa = json.loads(sa_json)
-            now = int(_t.time())
-            def b64(d):
-                return base64.urlsafe_b64encode(json.dumps(d, separators=(",", ":")).encode()).rstrip(b"=").decode()
-            claim = {"iss": sa["client_email"], "scope": "https://www.googleapis.com/auth/indexing", "aud": "https://oauth2.googleapis.com/token", "iat": now, "exp": now + 3600}
-            signing = (b64({"alg": "RS256", "typ": "JWT"}) + "." + b64(claim)).encode()
-            try:
-                from cryptography.hazmat.primitives import hashes, serialization
-                from cryptography.hazmat.primitives.asymmetric import padding
-                key = serialization.load_pem_private_key(sa["private_key"].encode(), password=None)
-                sig = key.sign(signing, padding.PKCS1v15(), hashes.SHA256())
-            except ImportError:
-                raise RuntimeError("cryptography 패키지 없음")
-            jwt = signing.decode() + "." + base64.urlsafe_b64encode(sig).rstrip(b"=").decode()
-            tok = requests.post("https://oauth2.googleapis.com/token", data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt}, timeout=30).json()
-            r = requests.post("https://indexing.googleapis.com/v3/urlNotifications:publish", headers={"Authorization": "Bearer " + tok["access_token"]}, json={"url": post_url, "type": "URL_UPDATED"}, timeout=30)
-            if r.status_code == 200:
-                index_note = "구글 색인 요청 보냄"
-            else:
-                index_note = "색인 요청 실패(" + str(r.status_code) + "): " + r.text[:150]
-        except Exception as e:
-            index_note = "색인 요청 오류: " + str(e)[:150]
-    else:
-        index_note = "색인 요청 안 함(GOOGLE_INDEXING_SA 미등록, 사이트맵 핑만 보냄)"
+    ping_sitemap(BLOG_URL)
+    index_note = request_index(post_url)
     print(index_note, flush=True)
 
 # 6. 필수 페이지 점검과 보고
