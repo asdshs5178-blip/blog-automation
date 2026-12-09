@@ -1,0 +1,46 @@
+name: backfill-photos
+
+on:
+  workflow_dispatch:
+    inputs:
+      index:
+        description: "구글 색인 요청도 같이 보내기"
+        type: boolean
+        default: true
+      limit:
+        description: "이번에 사진 넣을 최대 글 수"
+        default: "50"
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install anthropic requests cryptography
+      - name: Add photos to old posts
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+          GOOGLE_INDEXING_SA: ${{ secrets.GOOGLE_INDEXING_SA }}
+          INDEXING_REFRESH_TOKEN: ${{ secrets.INDEXING_REFRESH_TOKEN }}
+          BACKFILL_INDEX: ${{ inputs.index }}
+          BACKFILL_LIMIT: ${{ inputs.limit }}
+        run: python backfill_photos.py
+      - name: Save report
+        if: always()
+        run: |
+          git config user.name "blog-bot"
+          git config user.email "blog-bot@users.noreply.github.com"
+          git add -A blogger || true
+          git diff --staged --quiet || git commit -m "backfill photos $(TZ=Asia/Seoul date +%F)"
+          git pull --rebase
+          git push
