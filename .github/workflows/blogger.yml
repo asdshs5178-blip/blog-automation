@@ -32,6 +32,7 @@ jobs:
           BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
           BLOGGER_FORCE_DRAFT: ${{ inputs.draft }}
           GOOGLE_INDEXING_SA: ${{ secrets.GOOGLE_INDEXING_SA }}
+          INDEXING_REFRESH_TOKEN: ${{ secrets.INDEXING_REFRESH_TOKEN }}
         run: python blogger_post.py
       - name: Save report
         if: always()
