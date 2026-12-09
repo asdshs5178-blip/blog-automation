@@ -26,7 +26,10 @@ limit = int(os.environ.get("BACKFILL_LIMIT", "50"))
 posts = []
 token = ""
 while True:
-    r = requests.get(api, params={"maxResults": 50, "status": "LIVE", "fetchBodies": "true", "pageToken": token}, headers=auth, timeout=60)
+    params = {"maxResults": 50, "status": "LIVE", "fetchBodies": "true"}
+    if token:
+        params["pageToken"] = token
+    r = requests.get(api, params=params, headers=auth, timeout=60)
     r.raise_for_status()
     data = r.json()
     posts += data.get("items", [])
