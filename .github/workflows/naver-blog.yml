@@ -2,12 +2,19 @@ name: naver-blog
 
 on:
   schedule:
-    # 평일(월~금) 오전 7시 20분 한국 시간 = 일~목 22시 20분 UTC (3편, 9시 전 완료)
+    # 평일 오전 7:20 / 7:50 / 8:20 (한국 시간) 3번 시도. GitHub 예약이 가끔 빠져서 백업용.
+    # 이미 오늘 글이 만들어졌으면 뒤 시도는 자동으로 건너뜀
     - cron: "20 22 * * 0-4"
+    - cron: "50 22 * * 0-4"
+    - cron: "20 23 * * 0-4"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: naver-blog
+  cancel-in-progress: false
 
 jobs:
   generate:
@@ -15,21 +22,32 @@ jobs:
     timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
+      - name: Already done today?
+        id: chk
+        run: |
+          git pull origin main || true
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -f "posts/$(TZ=Asia/Seoul date +%F).html" ]; then
+            echo "오늘 글 이미 있음 - 건너뜀"
+            echo "skip=1" >> $GITHUB_OUTPUT
+          fi
       - uses: actions/setup-python@v5
+        if: steps.chk.outputs.skip != '1'
         with:
           python-version: "3.12"
       - name: Install
+        if: steps.chk.outputs.skip != '1'
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-cjk
           pip install anthropic requests playwright
           playwright install --with-deps chromium
       - name: Generate posts
+        if: steps.chk.outputs.skip != '1'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: python naver_blog.py
       - name: Save posts
-        if: always()
+        if: always() && steps.chk.outputs.skip != '1'
         run: |
           git config user.name "blog-bot"
           git config user.email "blog-bot@users.noreply.github.com"
