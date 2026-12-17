@@ -218,6 +218,9 @@ history = []
 if os.path.exists(HIST):
     with open(HIST, encoding="utf-8") as f:
         history = [line.strip() for line in f if line.strip()]
+if any(line.startswith(today + " |") for line in history):
+    print("오늘(" + today + ") 글은 이미 발행됨 — 중복 발행을 막기 위해 종료합니다.", flush=True)
+    raise SystemExit(0)
 
 # 2. 글 쓰기와 검수
 prompt = PROMPT.replace("__TODAY__", today).replace("__GROUPS__", NL.join(history[-40:]) or "없음").replace("__POSTS__", NL.join(published) or "없음")
