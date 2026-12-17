@@ -274,6 +274,48 @@ history = [line for line in history if not line.startswith(today)]
 old_topics = NL.join("- " + line for line in history[-200:]) or "없음"
 recent_titles = NL.join("- " + line.split("|", 1)[-1].strip() for line in history[-24:]) or "없음"
 
+
+import re as _re
+_STOP = {"정리", "방법", "신청", "기준", "조회", "총정리", "계산", "하는법", "받는법", "알아보기"}
+
+
+def _lead(t):
+    return t.split(",")[0]
+
+
+_GEN = {"서울", "올해", "내년", "오늘", "이번", "요즘", "겨울", "연말", "새해"}
+
+
+def _toks(t):
+    s = {w for w in _re.findall(r"[가-힣A-Za-z]{3,}", t) if w not in _STOP}
+    f = _re.findall(r"[가-힣A-Za-z]{2,}", t)
+    if f and f[0] not in _STOP and f[0] not in _GEN:
+        s.add(f[0])
+    return s
+
+
+def _bigr(t):
+    s = _re.sub(r"[^가-힣A-Za-z0-9]", "", t)
+    return {s[k:k + 2] for k in range(len(s) - 1)}
+
+
+def similar_to(title):
+    # 이전 글·오늘 앞 글과 핵심 단어가 같거나 제목이 많이 비슷하면 그 글 제목을 돌려줌
+    if not title:
+        return ""
+    others = [l.split("|", 1)[-1].replace("(수동)", "").strip() for l in history]
+    others += [p.get("title", "") for p in posts]
+    lt, bt = _toks(_lead(title)), _bigr(title)
+    for o in others:
+        if not o:
+            continue
+        if lt & _toks(_lead(o)):
+            return o
+        bo = _bigr(o)
+        if bt and bo and len(bt & bo) / len(bt | bo) >= 0.3:
+            return o
+    return ""
+
 trends = get_trends()
 posts = []
 raws = []
@@ -295,6 +337,17 @@ for i, spec in enumerate(SPECS, start=1):
         print("글", i, "API 오류:", e, flush=True)
         raw = ""
     post = parse(raw)
+    for retry in range(2):
+        hit = similar_to(post.get("title", ""))
+        if not hit:
+            break
+        print("글", i, "이전 글과 비슷함:", hit, "-> 다시 작성", flush=True)
+        try:
+            raw = ask(prompt + "\n\n[다시 작성] 방금 쓴 글 제목 「" + post.get("title", "") + "」은 이미 쓴 글 「" + hit + "」과 주제가 겹칩니다. 이 주제와 같은 핵심 단어·같은 주제군은 절대 쓰지 말고, 완전히 다른 주제를 골라 처음부터 다시 쓰세요.")
+        except Exception as e:
+            print("글", i, "API 오류:", e, flush=True)
+            break
+        post = parse(raw)
     if post.get("title") and len(post["blocks"]) >= 8:
         print("글", i, "검수 시작", flush=True)
         try:
