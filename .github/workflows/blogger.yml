@@ -2,8 +2,10 @@ name: blogger
 
 on:
   schedule:
-    # 평일(월~금) 오전 9시 35분 한국 시간 = 월~금 0시 35분 UTC
-    - cron: "35 0 * * 1-5"
+    # 평일(월~금) 한국 시간 9:20 · 11:20 · 13:20 세 번 시도 (GitHub 예약 지연·누락 대비). 이미 발행한 날은 스크립트가 바로 종료함
+    - cron: "20 0 * * 1-5"
+    - cron: "20 2 * * 1-5"
+    - cron: "20 4 * * 1-5"
   workflow_dispatch:
     inputs:
       draft:
